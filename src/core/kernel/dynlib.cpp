@@ -2871,6 +2871,10 @@ const LibraryEntry* LibraryInfo::GetSubLib(u16 id) const {
 
 static KernelError CopyoutModuleHandleList(Proc& process, s32* handles, u64 capacity, u64* count,
                                            bool include_system) {
+    if (!count) {
+        return KernelError::Fault;
+    }
+
     auto& dl = process.p_dynlib;
     std::vector<s32> loaded;
     {
@@ -2878,18 +2882,16 @@ static KernelError CopyoutModuleHandleList(Proc& process, s32* handles, u64 capa
         if (!dl.libprogram || !dl.libprogram->IsDynamic()) {
             return KernelError::Perm;
         }
-        if (include_system && dl.obj_count > capacity) {
-            return KernelError::NoMem;
-        }
         loaded.reserve(dl.obj_count);
         for (const auto& object : dl.objects) {
             if (include_system || !object.IsSystemLib()) {
-                if (loaded.size() >= capacity) {
-                    return KernelError::NoMem;
-                }
                 loaded.push_back(object.id);
             }
         }
+    }
+    *count = loaded.size();
+    if (loaded.size() > capacity) {
+        return KernelError::NoMem;
     }
     if (!loaded.empty()) {
         if (!handles) {
@@ -2897,10 +2899,6 @@ static KernelError CopyoutModuleHandleList(Proc& process, s32* handles, u64 capa
         }
         std::ranges::copy(loaded, handles);
     }
-    if (!count) {
-        return KernelError::Fault;
-    }
-    *count = loaded.size();
     return KernelError::Ok;
 }
 
