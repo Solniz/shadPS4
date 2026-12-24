@@ -400,6 +400,31 @@ GraphicsPipeline::GraphicsPipeline(
     // In practice, we use dynamic state for all of it.
     constexpr vk::PipelineDepthStencilStateCreateInfo depth_stencil_info = {};
 
+    // When the raster sample count differs from the sample count of an attachment (mixed
+    // samples), NVIDIA merges the coverage of all raster samples that map to the same attachment
+    // sample by default. Two triangles that share an edge then both cover the pixels along that
+    // edge, so translucent meshes get blended twice there and show their triangulation.
+    // VK_AMD_mixed_attachment_samples (and the console GPU) instead use only the raster sample
+    // that matches the attachment sample, so truncate the coverage to get the same behavior.
+    vk::PipelineCoverageReductionStateCreateInfoNV coverage_reduction = {
+        .coverageReductionMode = vk::CoverageReductionModeNV::eTruncate,
+    };
+    if (instance.IsCoverageReductionModeSupported()) {
+        const u32 raster_samples = static_cast<u32>(sdata.multisampling.rasterizationSamples);
+        bool mixed_samples = key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid &&
+                             key.depth_samples != 0 && key.depth_samples != raster_samples;
+        for (u32 i = 0; i < key.num_color_attachments; ++i) {
+            mixed_samples |= key.color_samples[i] != 0 && key.color_samples[i] != raster_samples;
+        }
+        if (mixed_samples) {
+            LOG_INFO(
+                Render_Vulkan,
+                "Truncating coverage for mixed sample pipeline (raster={}, depth={}, color0={})",
+                raster_samples, key.depth_samples, key.color_samples[0]);
+            sdata.multisampling.pNext = &coverage_reduction;
+        }
+    }
+
     const vk::GraphicsPipelineCreateInfo pipeline_info = {
         .pNext = &pipeline_rendering_ci,
         .stageCount = static_cast<u32>(shader_stages.size()),
@@ -422,6 +447,8 @@ GraphicsPipeline::GraphicsPipeline(
     ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
                vk::to_string(pipeline_result));
     pipeline = std::move(pipe);
+    // Do not leave a pointer to a local behind in the (serialized) multisample state
+    sdata.multisampling.pNext = nullptr;
     SetObjectName(device, *pipeline, "Graphics Pipeline {}", debug_str);
 }
 
